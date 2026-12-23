@@ -1,0 +1,5 @@
+Based on RecSys25-IP2 by its original contributors.
+Upstream repository: https://github.com/wylapp/RecSys25-IP2
+Original Apache-2.0 license and source notices are retained.
+This release adds MIND-large engineering and ranking extensions through V9.
+No dataset or model weights are distributed.
