@@ -30,7 +30,11 @@ def response(ctx,p,c,prev,off,prob,neural,profiles,rows):
             np.ascontiguousarray(neural,np.float32),np.ascontiguousarray(profiles,np.float32),dest,result]
     with tempfile.TemporaryDirectory() as tmp:
         lib=Path(tmp)/'reader.so'
-        subprocess.run(['g++','-O3','-std=c++17','-ffast-math','-march=native','-fPIC','-shared','src/reader_response.cpp','-o',str(lib)],check=True)
+        # Keep fast math local to this object. Linking with it enables
+        # flush-to-zero in the Python process when the shared library loads.
+        obj = str(lib) + '.o'
+        subprocess.run(['g++','-O3','-std=c++17','-ffast-math','-march=native','-fPIC','-c','src/reader_response.cpp','-o',obj],check=True)
+        subprocess.run(['g++','-shared',obj,'-o',str(lib)],check=True)
         fn=ctypes.CDLL(str(lib)).reader_response
         fn.argtypes=[ctypes.c_int]*2+[ctypes.c_void_p]*len(arrays)
         fn.restype=None

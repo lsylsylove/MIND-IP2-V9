@@ -934,3 +934,1264 @@ measured contribution of those profiles, from +0.001919 for all training
 days to +0.000372 through day 11. This comparison changes both the
 amount and age of the available history.
 
+### V10 conditional feedback from similar candidate lists
+
+The new features use the same return events and earlier-only priors as
+V9. Each list is represented by a normalized sum of 128-dimensional
+random sign vectors, one per article, from a fixed seed. For each article
+the streaming code accumulates click-probability changes, expected
+variance and squared changes in this space. Querying with the current
+list gives more weight to earlier displays with similar candidates.
+A second set of estimates groups displays by list size and reader history
+length. Every event at a timestamp is scored before the state is updated.
+Appending the hidden week preserved all 14,045,305 dev feature vectors
+on lists of more than two candidates.
+
+A small network learns a score adjustment using the new features and
+eight V8 evidence fields. It trains on 361,319 impressions before 17:00
+on day 14, with one random click and sixteen random non-clicks per
+impression per epoch. The evaluation on the 49,132 later impressions
+selected epoch six. Applying this model everywhere at weight 0.25 lowered
+full dev AUC by 0.000461. Its gain on the time-separated and majority-unseen
+cohorts motivated restricting it to lists where more than half the
+candidates were absent from the training exposures. For the day-14
+proxy the exposure cutoff is day 12. Dev and hidden predictions use the
+complete training exposure index through day 14.
+
+The final score on lists longer than two is the V9 score plus the
+following adjustment, clipped to ±0.6.
+
+* Add 0.24 times the centered list-similarity gradient divided by the
+  similarity-weighted sum of squared changes plus three.
+* For majority-unseen lists also add 0.50 times the network output.
+* The gated network and the experiment using the same reader's earlier
+  completed returns are omitted. One- and two-item rankings remain unchanged.
+
+The selector compared 21 settings. It retained settings with positive
+changes in all four metrics, positive AUC changes on majority-unseen and
+wide lists and late impressions, and a positive lower endpoint on the
+user-clustered AUC interval for each evaluation. Among results within
+0.00002 of the best retained dev AUC, it chose the largest day-14 change.
+The earlier proxy omits the V9 neural replacement. Both splits have been
+used for selection and the intervals are descriptive.
+
+| Split | AUC | MRR | nDCG@5 | nDCG@10 |
+| --- | ---: | ---: | ---: | ---: |
+| Day 14 late, V9 proxy | 0.766877 | 0.385173 | 0.425153 | 0.481194 |
+| Day 14 late, V10 proxy | 0.768806 | 0.387788 | 0.427950 | 0.483774 |
+| Full dev, V9 | 0.803920 | 0.455214 | 0.505589 | 0.556114 |
+| Full dev, V10 | 0.804237 | 0.455771 | 0.506301 | 0.556757 |
+
+The independent ranking-file evaluation used all 376,471 dev impressions
+with zero invalid rows. The change on 4,132 majority-unseen non-pair
+impressions was +0.001933 with a descriptive 95% interval from −0.000046
+to +0.003911. The full-dev change was +0.000317 with a corresponding
+interval of +0.000243 to +0.000391. These do not determine the hidden AUC.
+
+For a fresh run retain the V9 outputs and use empty V10 destinations.
+The day caches are under `$IP2_STORAGE/cache_v10`.
+The two diagnostics named bench and rolling are optional. The score
+record for V9 is checked against the archived ZIP before selection.
+
+```bash
+set -e
+mkdir -p outputs/rerank/v10
+python scripts/build_v10.py
+python scripts/bench_v10.py
+python scripts/rolling_v10.py
+python scripts/train_v10.py
+python scripts/gated_v10.py
+python scripts/select_v10.py 14
+python scripts/select_v10.py 15
+python scripts/build_v10.py --hidden
+python scripts/predict_v10.py test
+python scripts/export_v10.py select
+python scripts/export_v10.py test
+python scripts/audit_v10.py test
+python scripts/predict_v10.py official_test
+python scripts/export_v10.py official_test
+python scripts/audit_v10.py official_test
+```
+
+The two network inputs have different cutoffs for their short-list flags.
+The replay code reuses the gated model's feature builder. Both reloaded
+networks reproduced every saved non-pair dev prediction exactly. The
+final export writes to `output/v10` and makes no network submission.
+
+The conditional network applies to 4,132 of 376,471 dev impressions and
+2,172,737 of 2,370,727 hidden impressions. The first-ranked item changed
+relative to V9 on 4.74% of dev and 11.74% of hidden impressions. All
+172,717 hidden two-candidate rankings stayed fixed. These coverage and
+ranking-change figures describe the outputs without estimating hidden
+accuracy. See `transfer_v10.json` inside each V10 evaluation directory.
+
+### V11 collaborative reader response
+
+The V11 reader vectors use a sparse binary incidence matrix of 427,100
+distinct nonempty histories observed by November 11 and 8,795,207 unique
+reader–article edges. Nine subspace iterations on a normalized co-click
+matrix give 128 directions. The first direction is discarded. Three
+normalized views of the remaining coordinates replace the content profiles
+in a separate run of the V9 response estimator. There are no hidden clicks.
+The response store is updated after all rows at a timestamp are read.
+Appending the hidden period left all 14,045,305 longer-list dev candidate
+features unchanged.
+
+Two antisymmetric residual networks use these responses and six list and
+history covariates. An item with no response gets a zero residual. Training
+uses seeds 8129 and 2163 on 361,319 longer lists before 17:00 on day 14,
+with 16 negative draws per click. The earlier V10 proxy remains fixed.
+Epochs 7 and 8 were chosen on the 49,132 later lists. The score adjustment
+is the mean network output times 0.35, or times 0.80 if the majority of
+candidates did not occur in training. Bound the adjustment to ±0.55.
+One- and two-item lists retain their V10 order. The two selection periods
+have both been inspected. The grid considers 20 choices and prefers late
+day 14 among those within 0.000002 of the maximum qualifying dev AUC.
+
+| Cohort | V10 AUC | V11 AUC | Paired change | User-clustered 95% interval |
+| --- | ---: | ---: | ---: | ---: |
+| Late day 14 proxy | 0.768806 | 0.770021 | +0.001215 | +0.000827 to +0.001603 |
+| Full dev | 0.804237 | 0.804427 | +0.000190 | +0.000109 to +0.000272 |
+| Majority-unseen dev lists with at least 3 items | — | — | +0.000829 | −0.001146 to +0.002804 |
+
+Full dev scores from the exported ranks were 0.804427 AUC, 0.455946 MRR,
+0.506626 nDCG@5 and 0.556956 nDCG@10 with zero invalid rows. The official
+archive contains 2,370,727 impressions and 93,115,001 candidates.
+The top item changed on 10.21% of hidden impressions. That statistic does
+not establish an official AUC. The staged ZIP digest is
+9e8af40b77b5af2da2aa3ab977670fe2b92920347366e0a1504b659b56335eea.
+
+A fresh V11 run depends on the frozen V10 and earlier outputs. Use the
+project root and the ip2 environment with the V6 dependencies. The cache
+directory is cache_v11 alongside cache_v10 on the data disk. Use empty
+destinations for new fits, selection and exports. To check an existing
+delivery, run only the last two commands.
+
+```bash
+set -e
+mkdir -p outputs/rerank/v11
+python scripts/collaborative_v11.py
+python scripts/collaborative_v11.py train test
+python scripts/build_v11.py
+python scripts/bench_v11.py
+python scripts/train_v11.py
+python scripts/select_v11.py
+python scripts/collaborative_v11.py official_test
+python scripts/build_v11.py --hidden
+python scripts/export_v11.py select
+python scripts/export_v11.py test
+python scripts/export_v11.py official_test
+python -m unittest discover -s tests -p 'test_v*.py' -v
+python -c "from pathlib import Path; from scripts.check_v8_submission import inspect; inspect(Path('output/v11/prediction.zip'))"
+```
+
+### V12 reader profiles from earlier choices
+
+V12 starts with V11. It checks the age of the public history before scoring.
+On dev, 327,861 impressions matched training readers with unchanged history
+lengths. For those rows, the five neural models were replayed with earlier
+training clicks appended in chronological order, keeping the last 100 items.
+The weighted change was applied only to lists longer than two. All 2,012,633
+matched hidden impressions already had longer histories, so the hidden run
+appended no clicks. This length check was audited for these specific data
+files. It is insufficient to establish freshness on arbitrary new snapshots.
+
+For each earlier training impression with P clicks and N unclicked articles,
+each clicked item contributes +1 and each unclicked item contributes −P/N.
+These centered choices form a text profile and a subcategory profile. A
+third profile uses the collaborative representation of clicked articles.
+The three profiles provide 18 response features from visits completed
+strictly before the query. The previous visit must also follow the label
+cutoff. Profiles for the temporal check use labels through day 12. Profiles
+for dev and hidden inference use labels through day 14.
+
+A regularized pairwise logistic regression fitted a temperature and 18
+coefficients on 361,319 longer lists before 17:00 on day 14, with one
+sampled click and 12 negatives per list. The selection compared 30
+combinations. It required gains in all four metrics over V11, positive
+lower bounds for the paired AUC change over V11, and positive incremental
+AUC overall and on lists longer than 40 after refreshing histories in
+both evaluation periods. It maximized the smaller incremental AUC gain.
+The selected model scales V9 personal feedback by 0.85 and adds the new
+profile correction at weight 0.25, or 0.75 when over half the candidates
+were unseen in the reference exposures. This correction is clipped to
+±0.5. The original two-candidate rule remains unchanged.
+
+| Selection data | V11 AUC | V11 with updated histories | V12 AUC | Gain after history update | User-clustered 95% interval |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Late day 14, longer lists | 0.770021 | 0.771259 | 0.771436 | +0.000176 | −0.000009 to +0.000361 |
+| Full dev | 0.804427 | 0.805810 | 0.806048 | +0.000238 | +0.000189 to +0.000287 |
+
+The dev results from exported ranks include 376,471 valid impressions and
+zero invalid rows. MRR was 0.457424, nDCG@5 was 0.508542 and nDCG@10 was
+0.558753. The intervals describe the inspected data and omit selection
+uncertainty. The day-14 incremental interval includes zero. Halving personal
+feedback without the profile correction raised dev AUC to 0.806324 but
+lowered day-14 AUC by 0.000340 relative to its refreshed control.
+
+Majority-unseen lists comprise 1.33% of dev and 97.77% of the hidden set.
+Only 4,132 dev lists were majority-unseen with more than two items. On
+those rows the incremental gain was 0.000218 with a user-clustered 95%
+interval of −0.000955 to +0.001391. The hidden archive changed the top
+article on 4.04% of impressions compared with V11. Its 2,370,727 rows
+cover 93,115,001 candidates. The local checks establish file consistency.
+Only a competition result can establish the official AUC.
+
+The staged file is `output/v12/prediction.zip`. Its SHA256 is
+`2439087b980ed24c43c22a492788f2dade0005100013203f905749980b019af8`.
+The commands below require the completed V11 workspace and earlier caches.
+Use fresh V12 directories for training and export. To verify an existing
+release, use the last two commands only.
+
+```bash
+set -e
+mkdir -p outputs/rerank/v12
+python scripts/replay_history_v12.py
+python scripts/temporal_v12.py
+for d in 12 14; do
+    python scripts/feedback_v12.py fit "$d"
+    python scripts/feedback_v12.py features "$d"
+done
+python scripts/fit_v12.py
+python scripts/select_v12.py
+python scripts/feedback_v12.py features 14 --hidden
+python scripts/export_v12.py select
+python scripts/export_v12.py test
+python scripts/export_v12.py official_test
+python scripts/audit_v12.py
+python -m unittest discover -s tests -v
+```
+
+### Two-candidate sensitivity check after V12
+
+Run `python scripts/study_pairs_v13.py` to recreate the experimental
+tables under `outputs/rerank/v13`. The script fits a logistic regression
+with one intercept per article pair on earlier labeled rows. At prediction
+time it discards the intercepts and compares the reader's affinity score
+with the smoothed mean for strictly earlier readers of the same pair.
+The original pair rule and its feature scaling remain fixed.
+
+At a correction weight of 0.10, the day-11 fit improved two-candidate
+AUC on days 12 through 15 by 0.001044, 0.003188, 0.000570 and 0.002584.
+On dev that equates to 52 net correct orderings among 376,471 total
+impressions. The dev interval clustered by article pair spans −0.000097
+to +0.005265 for the pair subset. Using labels only through day 10 gave
+a small regression on day 14. With this sensitivity and limited coverage,
+the experiment remains separate from the V12 archive.
+
+### V12 official feedback and comparison with V9
+
+The user reported **0.7930 official AUC for V12**, equal at the reported
+precision to V9. The local V12 digest is recorded alongside the report in
+`output/v12/official_score.json`. The competition receipt and the actual
+uploaded bytes were unavailable for independent verification.
+
+`python scripts/inspect_v12_archives.py` checks the raw hidden impressions,
+the two local ZIPs, their digests, candidate counts and both permutations.
+The ZIPs differ on 1,980,666 of 2,370,727 rows. The first article changed
+on 396,254 rows. No changes occurred in the 172,717 two-article rows.
+See `outputs/rerank/v12/v9_v12_archives.json`.
+
+`python scripts/diagnose_v12.py` replays the score changes and isolates
+the effect of updating the dev histories. The replay matches all V12 dev
+scores exactly. All model versions use the same five neural history
+branches and mixture weights. Applying their shared history update to
+each version gives the following comparison on labeled dev.
+
+| Dev configuration | Original histories | Refreshed histories |
+| --- | ---: | ---: |
+| V9 | 0.803920 | 0.805323 |
+| V10 | 0.804237 | 0.805670 |
+| V11 | 0.804427 | 0.805810 |
+| V12 | 0.804476 | 0.806048 |
+
+The V9 history change was +0.001403, or 65.9% of the observed +0.002129
+from the original V9 to the released V12. With identical refreshed histories
+the increment was +0.000726. With both using the original histories the
+increment was +0.000556. These are two orders of applying interacting
+changes. Neither is an estimate of the official score. The public hidden
+histories required no supplementation.
+
+Among lists with more than 40 articles and a majority absent from training
+exposures, dev has 20 rows (0.0053%) and the hidden test has 799,688
+(33.73%). This subgroup is too small on dev for reliable selection. Even
+across all 4,132 majority-unseen dev rows longer than two, the equal-history
+AUC change of +0.002368 has a user-clustered interval of −0.000069 to
++0.004805. Diagnostics are in `outputs/rerank/v12/v9_v12_diagnosis.json`.
+
+### Reassessment of temporal selection after V12
+
+A label cutoff and an article novelty cutoff serve different purposes.
+V10–V12 used a day-12 article index in their late day-14 proxy. Their
+corrections saw labeled impressions on day 14 before 17:00. An article
+absent through day 12 could therefore already be familiar to the fitted
+correction. This affects the interpretation of the slice. No hidden clicks
+were used in fitting.
+
+The raw TSV audit finds that **zero** of the 49,132 late day-14 longer
+lists have a majority of articles absent from the morning training lists.
+The earlier index marked 49,086 such lists as majority-unseen. The actual
+minimum proportion of articles previously displayed that morning was
+two thirds. In contrast, 2,187,681 of 2,198,009 longer hidden lists have a
+majority absent from the day-14 morning training lists. This comparison
+uses just those morning impressions. The separate 97.77% statistic for
+the full hidden set uses all training exposures and includes two-item lists.
+
+The original time check can still assess performance later on the same
+day. Its positive gain cannot be used as evidence of article cold-start
+transfer. Under the original protocol the V12 proxy gained 0.003064 over
+the V9 proxy at the same refreshed history coverage. Both proxies use an
+earlier neural baseline, so neither reproduces the submitted model in full.
+
+The replacement control initializes a neural ranker from a checkpoint
+trained through day 11, fits on 445,817 lists from day 12 and evaluates
+410,451 lists on day 14. The intervening day supplies only chronologically
+available display evidence. Training histories use past clicks through day
+11 and day-14 histories through day 12. Across 396,459 majority-unseen
+day-14 lists, 143,735 have more than 40 candidates. Each complete prior
+list and return must precede a query to enter the streaming statistics.
+The day-14 reference is the temporal V8 system with refreshed histories.
+The full dev reference is V12. Their absolute AUCs are not directly
+comparable. The day-14 and dev results remain development diagnostics
+because both periods have been inspected during model design.
+
+Run the following in an existing V12 workspace. The raw cutoff audit
+requires the novelty output, which uses the V13 diagnostic arrays described
+below. The model fit needs a new seed directory. Transfer evaluation can
+be rerun against existing saved epochs.
+
+```bash
+mkdir -p outputs/rerank/v13/holdout
+python scripts/holdout_data_v13.py
+python scripts/holdout_v13.py 7941
+python scripts/transfer_v13.py 7941
+```
+
+### V13 experimental branches
+
+The matched-return estimator compares each completed return to at most
+96 prior visits involving the same article in the preceding three hours.
+It excludes the current reader and ties. It removes the target article
+from both list overlaps. Two GPU runs fit three click estimators each
+using day 12–13 data. Their inputs progressively add the second visit and
+the matched-return observations. A lower click prediction loss on day 14
+alone is insufficient to select a ranking model. On dev the ensemble of
+two residual networks estimated from these observations actually lost
+0.002735 AUC at weight one, despite gaining 0.002963 on the same-day
+evening check. Using the same early neural prior for dev as for training
+only reduced that loss to 0.002318.
+
+The seven-epoch V9 fine-tune and the seven-epoch earlier checkpoint control
+are stored separately. The V9 fine-tune uses all day-14 longer lists.
+Its best standalone non-pair dev AUC was 0.797890. The best full-dev
+ensemble change over 21 trials was +0.000046 and the corresponding
+majority-unseen dev subset declined. The earlier checkpoint control trains
+on the morning of day 14 and is subject to the overlap diagnosis above.
+Neither branch changes any released prediction archive.
+
+To recreate the exploratory branches, run from the project root with
+fresh destinations. Training and inference use the ip2 environment and
+the local V6 dependencies. The hidden feature replay checks dev prefix
+equality. No command in this block submits to the competition.
+
+```bash
+set -e
+mkdir -p outputs/rerank/v13
+python scripts/retention_v13.py
+python scripts/posterior_v13.py
+python scripts/innovation_v13.py
+python scripts/bench_v13.py
+python scripts/fusion_v13.py fusion 3842
+python scripts/fusion_check_v13.py fusion
+python scripts/timecheck_v13.py
+python scripts/residual_v13.py
+python scripts/align_v13.py
+python scripts/fresh_v13.py
+python scripts/novelty_v13.py
+python scripts/audit_cutoffs_v13.py
+python scripts/retention_v13.py --hidden
+python scripts/posterior_v13.py --hidden
+python scripts/innovation_v13.py --hidden
+```
+
+After completing the day-12 control and raw audit, run
+`python scripts/verify_transfer_cutoff.py` to check the independent counts.
+The transfer evaluator rejects a novelty cutoff earlier than the last
+fitted timestamp and queries at or before the reference cutoff.
+
+In run 7941, the fifth epoch at weight 0.40 gained 0.005217 AUC on the
+143,735 day-14 majority-unseen long lists against the earlier control.
+The identical change lost 0.002239 on full dev against the stronger V12
+baseline. The best full-dev addition reached 0.806124 at epoch three
+and weight 0.05. This setting lost 0.000285 on the 4,132 dev lists with
+a majority absent from all training exposures and more than two candidates.
+
+A second check, `python scripts/substitute_v13.py`, tested reducing older
+return corrections while adding the new branch. The best full-dev value
+was 0.806167 with the third epoch at weight 0.10 and a reduced V8 tree
+contribution. The gain was 0.000118 overall, but the majority-unseen
+dev subset lost 0.000903. None of the 25 additive and 36 replacement
+combinations passed the respective cross-period checks. The day-14
+reference lacks several components of the deployed V12 ensemble, so its
+larger gain must not be treated as a hidden-test gain. No V13 submission
+was promoted in this experiment.
+
+### V14 session residual, preliminary
+
+The new branch reconstructs the reader's previous slate within 24 hours.
+It uses a day-11 neural prior and completed-return probabilities. A tie
+at either endpoint invalidates the transition. Features compare repeated
+articles, text similarity to the prior slate, and the change in expected
+category affinity after a return. No future visit contributes to a
+current query. The model fits 240,465 day-12 impressions with more than
+two candidates and an eligible prior visit. Two seeds (1427 and 9137)
+each trained for six epochs with 12 sampled negatives per positive.
+
+Run from the project root with the ip2 environment and local V6 dependencies.
+The early neural scores for official_test are a prerequisite for hidden replay.
+Use a fresh output directory for training and preserve any previous checkpoints.
+
+```bash
+python -m unittest discover -s tests -p test_session_v14.py
+python scripts/session_v14.py
+python scripts/rank_session_v14.py
+python scripts/audit_session_v14.py
+python scripts/session_v14.py --hidden
+python scripts/replay_session_v14.py
+```
+
+At weight 0.25, day-14 non-pair AUC improved by 0.000308 over the
+temporal V8 control. Full dev improved by 0.000069 over V12, to
+0.806117. Without the dev-only history refresh, dev improved by 0.000121.
+The gain on 4,132 majority-new dev non-pair rows was 0.000461 with a
+descriptive user-clustered 95% interval of [-0.000240, 0.001163].
+This weight was selected using dev. The two periods have different
+baselines and none of these comparisons measures hidden-test AUC.
+
+### V15 conditional article response
+
+This experiment estimates how the response to an article varies with the
+reader's predicted interest, history similarity, exposure count and list
+length. It compares a day-11 neural prior with the corresponding posterior
+estimated from a completed return. The online estimator stores weighted
+first and second moments and estimates the slope of the residual for each
+article. All rows at a timestamp are scored before any return at that
+timestamp updates the estimates. Responses from lists with at most two
+candidates are excluded. The production run checks that appending the
+hidden week leaves every development feature unchanged.
+
+Training uses 445,817 day-12 lists with at least three candidates. The
+first fit combines a regularized linear calibration and two networks
+(seeds 1521 and 5181). A second fit uses three seeds (1537, 2015, 9371)
+and accounts for 95 existing feedback features plus log list length.
+Only the second fit's conditional network contributes at inference. Both
+fits use pairwise softplus loss. Feature ablations isolated sensitivity
+to reader interest from article popularity. The unrestricted first
+network at weight 0.4 gained 0.000620 AUC on day 14 but lost 0.000366
+on full dev. We excluded that standalone variant.
+
+The selected version scales the first correction by estimated prior
+information divided by that information plus five. On lists with a strict
+majority of articles absent from training exposures, it uses half that
+correction plus 0.2 times the mean controlled prediction. Other lists
+use the first correction alone. Lists of one or two items retain V14
+scores exactly. The novelty cutoff is day 12 in the day-14 proxy and
+day 14 for full dev and hidden replay. Use scripts/select_response_v15.py
+and scripts/route_response_v15.py for the exact width and novelty rules.
+
+| Evaluation | V14 AUC | V15 AUC | Difference |
+| --- | ---: | ---: | ---: |
+| Full dev | 0.806117 | 0.806550 | +0.000433 |
+| Dev with original histories | 0.804597 | 0.804917 | +0.000320 |
+| Day 14, longer than two | 0.771390 | 0.771638 | +0.000247 |
+| Late day 14 with stronger reference | 0.771565 | 0.771647 | +0.000082 |
+
+The day-14 majority-new group with more than 40 candidates gained
+0.000104 AUC over its temporal reference across 143,735 lists. On the
+4,132 majority-new dev lists with more than two candidates the gain was
+0.000054, with a descriptive user-clustered interval of
+[-0.000780, 0.000889]. Selection used both periods, so these intervals
+do not account for model selection. Of 2,198,009 hidden lists longer
+than two, 2,172,737 take the majority-new branch. The full dev gain
+therefore provides limited evidence about the likely hidden gain.
+
+The commands below assume an existing V14 workspace, its upstream caches,
+the ip2 Python environment and V6 dependencies on PYTHONPATH. Use a fresh
+V15 directory for refitting. The selected files include digests of the
+training inputs and source. The replay checks the stored dev correction
+element by element, then the export evaluates the generated dev ranks
+independently and checks the original impression and candidate order.
+
+```bash
+python -m unittest discover -s tests -p test_response_v15.py
+python scripts/response_v15.py
+python scripts/rank_response_v15.py
+python scripts/audit_response_v15.py
+python scripts/select_response_v15.py
+python scripts/support_response_v15.py
+python scripts/controlled_response_v15.py
+python scripts/choose_controlled_v15.py
+python scripts/route_response_v15.py
+python scripts/response_v15.py --hidden
+python scripts/replay_response_v15.py
+python scripts/export_response_v15.py
+python scripts/audit_archive_v15.py
+```
+
+### V16 conditional response to co-displayed articles
+
+For each ordered pair of articles A and B, the new estimator accumulates
+the response to A in earlier visits that displayed both A and B. Each
+previous visit must start after day 11, have at least three candidates
+and have completed its return strictly before the query. The rolling
+window covers at most 32,768 earlier impression records. Timestamp ties
+move together. The pair table is rebuilt in blocks with local integer
+indices to bound memory. Including the hidden week preserved the entire
+day-15 feature array.
+
+The estimator subtracts the article's average response scaled by the
+pair's information content. Four pools aggregate these conditional
+responses across other articles in the current list. They use uniform
+weights, higher weights for informative rare combinations, competitors
+with above-average prior logits, and frequent co-displays, respectively.
+Training fits a pairwise logistic correction with 96 nuisance features
+from V8 and V15. Two nonlinear alternatives and two ways of subtracting
+historical means were also compared. The selected model uses only the
+linear coefficients of the first five components per pool, with the
+baseline temperature divided out and weight 0.4. The test replay runs this
+linear calculation directly and checks exact equality to the corresponding
+development predictions from the full experimental implementation.
+
+This adjustment improved day-14 long lists but degraded long lists on
+dev when applied everywhere. The selected policy adjusts lists with 3–40
+candidates, and longer lists when a strict majority were absent from
+training exposures. All other lists retain V15 ranks. Only 20 majority-new
+dev lists are longer than 40, so the aggregate long-list change there is
+effectively zero. The reported diagnostics were used during selection.
+
+| Period | V15 AUC | V16 AUC | Difference |
+| --- | ---: | ---: | ---: |
+| Full dev | 0.806550 | 0.806703 | +0.000153 |
+| Original dev histories | 0.804917 | 0.805028 | +0.000111 |
+| Day 14, longer than two | 0.771638 | 0.772175 | +0.000538 |
+| Late day 14 with stronger reference | 0.771647 | 0.772224 | +0.000578 |
+
+Among the 396,459 majority-new day-14 lists, the AUC gain over V15 was
+0.000554. The gain was 0.000813 for lengths 11–40 and 0.000122 for lengths
+over 80. Reweighting those day-14 observations by public test list size,
+history length and six-hour time bins gave a change of 0.000535 over V15
+and 0.000778 over V14. Each included bin had at least 100 labeled rows.
+This comparison covers 2,172,300 of 2,172,737 majority-new test lists
+longer than two. It only describes a reweighted day-14 experiment and
+cannot measure or predict the official hidden score.
+
+Run these commands from an existing V15 workspace. The training process
+used about 8.93 GiB of peak allocated device memory. The paired feature
+builder used 12 OpenMP threads. Retain the V15 scores, audit artifacts
+and model files because the replay validates the parent selection.
+
+```bash
+python -m unittest discover -s tests -p 'test_*v16.py'
+OMP_NUM_THREADS=12 python scripts/paired_response_v16.py
+python scripts/rank_pairs_v16.py
+python scripts/center_response_v16.py
+python scripts/transfer_pairs_v16.py
+OMP_NUM_THREADS=12 python scripts/paired_response_v16.py --hidden
+python scripts/replay_pairs_v16.py
+python scripts/export_pairs_v16.py
+python scripts/audit_archive_v15.py v15 v16
+```
+
+The final V16 archive contains 2,370,727 rankings for 93,115,001
+candidates. The independent ZIP readback checked every row ID, length and
+rank permutation against the public raw impressions. The first choice
+changed on 60,571 lists relative to V15. One- and two-item lists were
+identical. The archive SHA-256 is
+`4503ca60d8c408d69a909b80d22f37fcb517645fbb604441f4b5a8a95b178943`.
+The archive is local. An official score requires the organizer's evaluation.
+
+### V17 exploratory sensitivity check
+
+`python scripts/probe_v17.py` computes a smoothed within-impression AUC
+gradient across every clicked/non-clicked pair on the labeled periods.
+This is a diagnostic that uses labels. Its derivatives and feature
+statistics are unsuitable as prediction features. The gradient was
+checked against a finite difference on a synthetic batch. A shared
+gradient direction can disagree with the effect on actual discrete
+rankings.
+
+`python scripts/context_v17.py` tests four corresponding adjustments
+at three strengths. These cover time since previous exposure and late
+omission rates, audience and width, visibility around the current
+list length, and their average. Normalization uses a day-12 sample
+with seed 1712. The first adjustment at 0.05 gained 0.000181 dev AUC
+but lost 0.000205 against the stronger late reference. All twelve
+variants lost AUC in that comparison. No V17 archive was promoted.
+The complete metrics are in `outputs/rerank/v17/context.json`.
+
+### V18 matched previous pages
+
+The V18 experiment estimates article response among up to 1,024
+immediately preceding completed returns. It excludes the current reader,
+tied timestamps, pages with fewer than three candidates and visits that
+started before day 12. If an eviction would split a timestamp group, it
+drops that whole group. The matching score removes the target article
+from both pages. Four kernels compare the remaining candidates by squared
+cosine, its cube, containment and containment on shorter pages. The
+response is an estimated change in probability relative to a frozen
+day-11 predictor. The C++ code only reads displays, reader identifiers,
+time, frozen scores and previous return probabilities.
+
+The day-12 pairwise fit includes 128 existing nuisance features, separate
+linear coefficients for lists longer than 40 and neural corrections with
+seeds 1819 and 7981. The streaming estimator passed the prefix check on
+all 14,045,305 development candidates in lists longer than two. Twelve
+initial variants and 15 variants with centering or a long-list fallback
+failed the cross-period selection. In a separate test confined to lists
+of 3–10 articles, all six adjustments lost AUC on the majority-new
+subset with original dev histories. That subset is small and noisy.
+For example the uncentered network at 0.4 gained 0.000137 on full dev
+and 0.000165 on day 14, while the original-history majority-new subset
+changed by -0.000699 with a descriptive interval of [-0.001812, 0.000413].
+No V18 archive was promoted.
+
+```bash
+python -m unittest discover -s tests -p test_slate_kernel_v18.py
+OMP_NUM_THREADS=16 python scripts/slate_kernel_v18.py
+python scripts/rank_kernel_v18.py
+python scripts/select_kernel_v18.py
+python scripts/center_kernel_v18.py
+python scripts/short_kernel_v18.py
+OMP_NUM_THREADS=14 python scripts/slate_kernel_v18.py --hidden
+```
+
+### V19 page-length transitions
+
+For each previous reader, the first and second page must be at most
+one hour apart and contain at least three items each. The two pages
+must have at least two shared items. Each completed transition updates
+both forward retention and backward retention relative to the fraction
+of other articles in common. Four bins distinguish the relative length
+of the opposite page. Evidence decays with a three-hour time constant.
+The same-timestamp queries all precede updates. These features use no
+click labels. All development feature values matched when recomputed
+with the public test week present.
+
+The day-12 linear and neural fits used the same 128 nuisance features as
+V18. The two network seeds were 1913 and 5127. None of the 16 candidate
+updates passed both temporal and development checks. For example the
+neural asymmetry estimate at weight 0.2 gained 0.000120 AUC on dev and
+lost 0.000168 on day 14. A second, exploratory probe isolated four
+consistent long-list derivatives. The mixed adjustment at 0.025
+increased full dev AUC by 0.000017 but lost 0.000040 MRR, 0.000043
+nDCG@5 and 0.000040 nDCG@10. None of the nine long-list alternatives
+was selected. The cache is stored on the data disk in
+`$IP2_STORAGE/cache_v19`.
+
+```bash
+python -m unittest discover -s tests -p test_resize_v19.py
+python scripts/resize_v19.py
+python scripts/rank_resize_v19.py
+python scripts/select_resize_v19.py
+python scripts/diagnose_resize_v19.py
+python scripts/wide_resize_v19.py
+python scripts/resize_v19.py --hidden
+```
+
+### V20 return-time residuals
+
+The return-time model counts a prior page only after the entire observation
+window (90, 300, 1200 or 3600 seconds) has elapsed. A reader who has not
+returned by that horizon contributes a zero. For each horizon, risk groups
+use list length, history length, time since the previous visit and time of
+day. The current page and same-second outcomes are excluded. The residual
+between the observed and expected return is weighted by the earlier ranker's
+article preferences. Four tests cover the temporal and input contracts.
+
+The day-12 linear fit and two GPU runs (seeds 2019 and 8257) used the
+V18 control features. None of 12 updates passed selection. A conditional
+neural update at weight 0.5 gained 0.000403 AUC in the evening control
+but lost 0.000454 on the full day-14 control and 0.000602 on dev.
+Appending the unlabeled week left the day-15 feature array unchanged.
+
+```bash
+mkdir -p outputs/rerank/v20
+python -m unittest discover -s tests -p test_hazard_v20.py
+python scripts/hazard_v20.py
+python scripts/rank_hazard_v20.py
+python scripts/select_hazard_v20.py
+python scripts/hazard_v20.py --hidden
+```
+
+### V21 residuals against a frozen V16 reference
+
+V18–V20 trained with an early neural score and a set of control variables.
+V21 instead fits the remaining errors of a temporal V16 ensemble. The
+day-13 reference uses the day-12 versions of the trees and neural
+corrections. V7 requires its original single-precision calibration features.
+Rounding them to the V8 cache precision before tree inference changed 70
+of the 50,000 predictions in a parity check. With the original precision,
+both trees reproduced the corresponding day-14 samples exactly. The
+reconstructed V16 reference matched every stored day-14 score.
+
+The fit contains 356,529 non-pair impressions and 15,022,777 candidates
+from November 13 before 16:00. This cutoff preserves a substantial set of
+new articles on November 14. Only 4,391 evaluation lists have a majority
+of articles unseen at the end of November 13. With the earlier cutoff
+there are 385,270 such lists, including 134,908 longer than 40. Evaluation
+uses this revised novelty index while the frozen V16 score retains its
+original routing. Earlier checkpoints were selected with day-14 or dev
+feedback. All figures here are development diagnostics.
+
+The 96 inputs concatenate V18, V19 and V20. A regularized pairwise
+logistic model fits a global temperature and coefficients, then partially
+pools three list-length groups (3–10, 11–40 and 41+). Two MLPs trained
+for five epochs each with seeds 2129 and 8153, 16 negatives per list,
+BF16 forward computation and AdamW. Peak PyTorch allocation was 5.21 GiB.
+For conditional inference, the score with the response columns zeroed is
+subtracted to remove the contribution of supporting counts and other
+context alone. The first 18 uniform updates failed the combined checks.
+Six follow-up variants used the V16 routing rule and a choice of wide-list
+fallback. The selected variant (index 3) applies 0.25 times the conditional
+neural correction on 3–40 items or majority-new longer lists and 0.25
+times the conditional width-specific linear estimate on the remaining
+long lists. It leaves the one- and two-item rankings unchanged.
+
+| Labeled evaluation | V16 AUC | V21 AUC | Paired change |
+| --- | ---: | ---: | ---: |
+| Day 14, more than two items | 0.772175 | 0.772751 | +0.000576 |
+| Day 14, evening control | 0.772224 | 0.772606 | +0.000382 |
+| Full dev with original histories | 0.805028 | 0.805180 | +0.000152 |
+| Full dev with refreshed histories | 0.806703 | 0.806847 | +0.000144 |
+
+The descriptive user-clustered 95% interval on the full dev AUC change
+is [+0.000066, +0.000223]. Model selection used these same comparisons.
+The day-14 majority-new gain was +0.000597 and the corresponding gain on
+81+ items was +0.000066 with an interval spanning zero. Standardization
+by list width, history length and time of day gave a day-14 gain of
++0.000585 across cells covering 99.95% of majority-new hidden non-pair
+impressions. This calculation uses only public cohort counts from the
+hidden week. It cannot estimate absolute official AUC.
+
+Use the completed V16 setup and the three feature builders above, including
+their hidden-week runs. The day-13 cache uses the data disk. Set the
+local LightGBM path and activate the ip2 environment as in V6.
+
+```bash
+set -e
+mkdir -p outputs/rerank/v21 $IP2_STORAGE/cache_v21
+python -m unittest discover -s tests -p test_offset_v21.py
+python scripts/day13_v21.py
+python scripts/features_v21.py 14 15 16 18 19 20
+python scripts/control_v21.py
+python scripts/train_offset_v21.py
+python scripts/route_offset_v21.py
+python scripts/transfer_offset_v21.py
+python scripts/replay_offset_v21.py
+python scripts/export_offset_v21.py
+python scripts/audit_archive_v15.py v16 v21
+```
+
+### V22–V24 re-examination of the personalized corrections
+
+The following investigation holds the V9 history refresh fixed. It first
+reconstructs the stored dev scores exactly and then switches all non-pair
+lists through the familiar or majority-new branches. The latter two rows
+vary routing only. Both keep the same dev content and labels, so neither
+row estimates performance on new articles.
+
+| Routing on dev | V9 | V10 | V11 | V12 | V21 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original routing | 0.805323 | 0.805670 | 0.805810 | 0.806048 | 0.806847 |
+| Familiar branch | 0.805323 | 0.805659 | 0.805805 | 0.806036 | 0.806836 |
+| Majority-new branch | 0.805323 | 0.804020 | 0.803818 | 0.803903 | 0.804191 |
+
+The V10 step lost 0.001302 in the last row. The competition split uses
+the majority-new route for 2,172,737 of 2,198,009 lists longer than two.
+Only 4,132 such lists take that route in dev, with just 20 longer than
+40. This motivated checking the previous weights separately on a matching
+same-day control and a different-article control. The two earlier official
+reports of 0.7930 for V9 and V12 are insufficient to attribute the
+difference between local and official progress to any one component.
+
+V22 learns the list and reader adjustments jointly on the 356,529 early
+day-13 lists used by V21. The new reader head is antisymmetric in the
+personalized inputs. The fit combines early supervised choices through
+day 12 with collaborative responses and article-list context. Both seeds
+(2281 and 3739) trained for five epochs each. The two-item path is frozen.
+The 18 uniform variants failed the full checks. The follow-up restricted
+replacement to lists longer than 40, yielding dev AUC 0.806925. The
+independent audit of the evening control found a regression of 0.000467
+when the old day-14 morning fits were actually included in the reference.
+The V22 package is retained as an experiment.
+
+V23 trains a small set network directly from the ranking loss of a later
+reader. Each item sees up to 48 earlier completed returns from the last
+six hours. The implementation removes the current reader, excludes the
+query timestamp and drops partially included timestamp groups at the
+window boundary. The two fits (2399 and 9311) used six negative samples
+per positive and five epochs each. None of 12 variants passed selection.
+
+V24 starts from V21. For lists of 41 or more candidates, the full V10
+correction is retained, the V11 and V12 reader corrections are scaled by
+0.6 and the new joint reader head contributes at 0.2. All other scores
+match V21. Among 16 configurations only index 10 passed the combined
+selection. The following intervals cluster by user and do not account for
+configuration selection.
+
+| Comparison | AUC change | Descriptive 95% interval |
+| --- | ---: | ---: |
+| Full dev vs V21 | +0.000060 | [+0.000046, +0.000073] |
+| Original histories vs V21 | +0.000111 | [+0.000096, +0.000125] |
+| Day 14 vs earlier-only reference | +0.000272 | [+0.000253, +0.000291] |
+| Evening vs matched V21 | +0.000022 | [−0.000025, +0.000069] |
+
+The earlier-only reference excludes the day-14 morning fits and includes
+the temporal V8 baseline, the V9 reader terms, V10 direct list term and
+V14–V21 adjustments. The evening comparison includes the earlier morning
+fits. Its interval includes zero. Full dev measured 0.806906 AUC,
+0.459232 MRR, 0.510378 nDCG@5 and 0.560441 nDCG@10 when scored again
+from the rank file.
+
+```bash
+set -e
+mkdir -p outputs/rerank/{v22,v23,v24}
+python scripts/review_v22.py
+python scripts/evidence_v22.py
+python scripts/unify_v22.py
+python scripts/select_joint_v22.py
+python scripts/blend_joint_v22.py
+python scripts/audit_joint_v22.py
+python scripts/replay_joint_v22.py
+python scripts/export_joint_v22.py
+python scripts/audit_archive_v15.py v21 v22
+python scripts/events_v23.py
+python scripts/set_rank_v23.py
+python scripts/check_set_v23.py
+python -m unittest discover -s tests -p test_research_v23.py
+python scripts/compare_v24.py
+python scripts/replay_v24.py
+python scripts/export_v24.py
+python scripts/audit_archive_v15.py v21 v24
+```
+
+### V25 and V26 history alignment
+
+The V25 experiment measures title and abstract overlap, named-entity
+matches, three text embedding similarities and two category matches.
+The IDF document set includes 83,835 distinct articles from earlier
+histories and training exposures through day 11. Text and entity fields
+of new articles are transformed using the same hashing and IDF rule.
+The six statistics for each relation include the two strongest matches,
+two normalized sums and two recency summaries. The broad history covers
+up to 80 prior clicks. A separate window contains up to 24 known clicks
+from training. Padding and exact article repeats are excluded. Neither
+dev nor hidden clicks are added to the user profiles. The earlier
+cutoff is day 12 on both temporal splits and day 14 on dev and test.
+
+V25 uses two network seeds (2521 and 1979) and a linear model. None of
+18 alternatives passed all the V24 controls. The neural recent-click
+increment at weight 0.2 raised dev AUC by 0.000065 and the corresponding
+original-history AUC by 0.000245. The small majority-new dev group
+declined by 0.000071. V26 addresses the mismatch in the day-13 reference
+by incorporating its own history refresh before fitting. The earlier
+checkpoint reproduced the original scores with a mean absolute error of
+0.00000036. Histories were extended for 269,908 of the 356,529 fitting
+impressions. V26 uses separate branches for broad and explicitly labeled
+click history, with the latter disabled when the match vector is empty.
+Three seeds (2609, 6173 and 9547) trained for six epochs each. The extra
+day-14 check uses the refreshed earlier checkpoint from the V13 holdout.
+
+```bash
+set -e
+mkdir -p outputs/rerank/{v25,v26}
+python scripts/stress_v24.py
+python scripts/lexical_v25.py
+python scripts/interest_v25.py 13 14 15
+python scripts/train_interest_v25.py
+python scripts/check_interest_v25.py
+python scripts/interest_v25.py 16 17 18 19 20 21 22
+python scripts/refit_v26.py
+python scripts/matched_interest_v26.py
+python scripts/check_v26.py
+python -m unittest discover -s tests -p 'test_*v2*.py'
+```
+
+V26 passed the full checks for indices 0, 6 and 8. Index 8 maximized
+the weakest of the four full-cohort lower limits. Its correction is 0.75
+times the local head, averaged over three seeds, normalized by the fitted
+temperature and clipped before scaling. It is applied only to lists of
+at least three. The local head uses broad interest matches as context
+for the previous training clicks. All 44,994 non-pair dev impressions
+without a previous training impression retain their earlier ranking.
+
+| Labeled comparison | V26 minus V24 AUC |
+| --- | ---: |
+| Day 14 | +0.000322 |
+| Day 14 with refreshed earlier history | +0.000309 |
+| Day 14 evening, including earlier morning fits | +0.000404 |
+| Dev with original histories | +0.000407 |
+| Dev with refreshed histories | +0.000203 |
+
+Full dev rank-file evaluation covered 376,471 impressions with zero invalid
+rows. AUC was 0.807110, MRR 0.459442, nDCG@5 0.510626 and nDCG@10 0.560682.
+The descriptive 95% interval for the last AUC change was [+0.000134,
++0.000272] by reader and [+0.000115, +0.000292] by half hour. The
+day-14 estimate with refreshed history and test-like exposure proportions
+was +0.000330. This comparison covers 2,171,753 of the 2,172,737 hidden
+majority-new non-pair impressions by cohort counts. It does not use a
+hidden test score.
+
+The difference between V26 and V9 on dev with equal refreshed history
+was +0.001787. The corresponding result with the original histories
+was +0.001778. There is an important sensitivity to list routing. Forcing
+the majority-new branch on all non-pair dev impressions gives 0.804546
+for V26, up from 0.804311 for V24 but below 0.805323 for V9. This scenario
+changes the branch without changing which articles were actually new.
+Removing the V10 conditional term alone improved this stress test by
+0.001786 but reduced AUC by 0.001056 in the matched evening control.
+The V26 archive retains the original V10 term.
+
+```bash
+set -e
+python scripts/replay_v26.py
+python scripts/export_v26.py
+python scripts/audit_archive_v15.py v24 v26
+python scripts/diagnose_v26.py
+python scripts/audit_v10_route_v26.py
+python scripts/shift_v10_v26.py
+```
+
+For the V10 sensitivity check, the six-epoch conditional fit was moved
+back to day 13, using 356,529 lists before 16:00. The AUC change on the
+same evening was +0.000113 (reader-clustered 95% interval −0.000220 to
++0.000445). On day 14 the change was +0.000516 over the refreshed
+V26 temporal proxy, +0.000564 for its 385,270 majority-new lists, and
++0.000664 for the 134,908 majority-new lists longer than 40. The last
+reader-clustered interval was [+0.000569, +0.000760]. This supports
+retaining the V10 term in V26. The shifted checkpoint is diagnostic
+only. These increments cannot be added to the submitted model's AUC.
+
+The V26 ZIP readback validated all 2,370,727 impression IDs and all
+93,115,001 rank positions against the original unlabeled test data.
+Relative to V24, 1,427,390 lists changed and 108,337 changed their first
+article. A separate array comparison confirmed identical scores on the
+497,393 singleton, pair or previously unseen-reader impressions, including
+324,675 lists longer than two from readers absent in training.
+The local archive is `output/v26/prediction.zip`. Its SHA-256 is
+`a9118e0bcc5eb8f380fbd974c276b4581437be08d54dc920d5f3847e2819abc5`.
+The official result is pending.
+
+Run `python scripts/bridge_v26.py` after the shift experiment to reproduce
+the coverage check and the V9 comparison on day 14. Both proxies use
+the same early neural scores, refreshed histories and the V9 article and
+reader adjustments. The combined proxy uses the shifted conditional term
+along with the V26 temporal corrections. It omits later neural fits and
+the full V11 and V12 reader terms. The shared V9 coefficients were fitted
+before 17:00 on day 14. The evening comparison excludes these fitting
+rows, though this period has been used for model selection.
+
+Across 49,072 majority-new evening impressions the estimated AUC gain
+was +0.002746 (reader-clustered 95% interval +0.002267 to +0.003226).
+For the 17,566 longer than 40 the gain was +0.001734. The full-day
+majority-new comparison was +0.002928, or +0.002828 after weighting by
+public test list length, history length and time of day. These are
+comparisons between earlier versions of the models. They do not predict
+an absolute official result.
+
+### V27 reader preferences for presentation and exposure
+
+Each earlier labeled impression contributes two vectors. The first is the
+mean of the clicked items minus the mean of the full candidate list.
+The second subtracts the expected feature vector under the frozen day-11
+model instead. Multi-click impressions contribute one average. Profiles
+use only training days 9–12 for days 13–14 and training days 9–14 for
+dev and hidden test. The new features cover the prior model's relative
+scores, earlier exposure frequency, reader affinity and headline style.
+The per-user sum is divided by the square root of four plus the number
+of prior impressions. Missing profiles contribute exactly zero.
+
+Training uses the 356,529 day-13 lists before 16:00 with at least three
+candidates. The regularized logistic fit draws eight negatives. Three
+interaction networks (2713, 5387, 9067) use seven epochs and sixteen
+negatives. The common offset includes the earlier V9 coefficients fitted
+on day 14 before 17:00. The full-day comparison therefore includes
+calibration rows. The day-14 evening controls exclude these rows.
+All periods have been used during development.
+
+Seven of 18 alternatives passed the checks. Index 5 uses the logistic
+coefficients for the first 32 behavioral variables at weight 0.85.
+The headline style variables and the neural interaction term are absent
+from the chosen correction. All comparisons below start from V26.
+
+| Comparison | Mean AUC change |
+| --- | ---: |
+| Day 14 with shifted V10 | +0.000241 |
+| Day 14 majority-new, weighted by test list size, history and time | +0.000248 |
+| Day 14 evening, shifted V10 | +0.000073 |
+| Day 14 evening, morning calibration | +0.000187 |
+| Dev, original histories | +0.000269 |
+| Dev, refreshed histories | +0.000255 |
+
+The day-14 gain on lists of length 3–10 was −0.000066. The evening
+intervals for the overall AUC changes include zero. Dev gains for one,
+two to five, and at least six training impressions were +0.000108,
++0.000184 and +0.000577 respectively. At the selected scale, randomly
+reassigning reader profiles within buckets of equal training exposure
+count changed dev AUC by −0.000247 against V26. The difference between
+the original and permuted profiles was +0.000502.
+
+Independent rank evaluation found 376,471 valid dev impressions.
+V27 scored 0.807365 AUC, 0.459957 MRR, 0.511237 nDCG@5 and 0.561237
+nDCG@10. Every rank in the hidden archive was validated against the
+raw file, covering 2,370,727 impressions and 93,115,001 candidates.
+The first item changed on 107,571 rows relative to V26. Scores stayed
+identical on all 497,393 rows with at most two candidates or without
+a training profile. The local archive is `output/v27/prediction.zip`
+with SHA-256 `c18e3f050e6537cb3054a28af67096a9ea7072f04491f47f124c346bf46f9f90`.
+No hidden metric is available from this check.
+
+Run in the V26 workspace from the repository root. The new feature files
+occupy about 18 GiB on the data disk in `cache_v27`. The three-network
+training run peaked at about 11.9 GB of PyTorch allocations.
+
+```bash
+set -e
+mkdir -p outputs/rerank/v27
+python scripts/style_v27.py p12 13 14 p14 15
+python scripts/fit_style_v27.py
+python scripts/compare_v27.py
+python scripts/shuffle_v27.py
+python scripts/style_v27.py 16 17 18 19 20 21 22
+python scripts/replay_v27.py
+python scripts/audit_users_v27.py
+python scripts/export_v27.py
+python scripts/audit_archive_v15.py v26 v27
+```
+
+### V28 earlier offers and missed alternatives
+
+For each of the last twelve training impressions per reader, V28
+retains up to three clicked articles that the day-11 model scored
+lowest and four skipped articles that it scored highest. It records the
+corresponding probabilities under the full earlier offer. Similarity
+uses the eight relations from V25. Matches to the identical article are
+masked. The profile cutoff is day 12 during temporal development and day
+14 during dev inference. Three seeds (2811, 6043, 8707) trained for six
+epochs. None of 18 combinations passed V27's checks. The linear
+skipped-article adjustment at weight 0.45 improved dev by 0.000119 and
+lost 0.000899 on the small majority-new dev subset. No V28 candidate
+was promoted.
+
+```bash
+set -e
+mkdir -p outputs/rerank/v28
+python scripts/offers_v28.py 13 14 15
+python scripts/fit_offers_v28.py
+python scripts/compare_v28.py
+```
+
+### V29 to V31 two-item ranking
+
+The earlier margin relies heavily on audience preferences and completed
+returns. Among pairs seen 1–10 times previously the old dev accuracy was
+0.6622 and the V5 neural model trained through day 11 attained 0.7426.
+For pairs with over 200 earlier impressions those numbers reversed
+to 0.7750 and 0.6454. These slices had been inspected during development.
+
+V29 blends the neural margin into the earlier margin. A search on days
+12 and 13 chose a contribution of 0.4 times 10/(10+n) for n below 50.
+Here n counts displays of the same unordered pair strictly before the
+current timestamp. V30 trains a logistic model with no intercept on
+those days. Features include the preceding audience margins, earlier
+completed returns, predicted neural preferences, the previous mean for
+this pair, and their interactions with the support count. Reversing the
+articles negates the score. Neither rule fits an article identifier.
+
+The dev distribution is particularly skewed. One pair accounts for
+8,917 of 20,126 impressions. Both single-rule experiments failed the
+initial unconditional normal-interval criterion clustered by pair.
+V31 retains the V27 ranking whenever the two decisions differ or a
+decision is tied. It tests the agreement rule within the eligible
+population and also resamples complete article-pair clusters 20,000
+times per day, recomputing the ratio of total gain to impression count
+for each bootstrap draw. These additional diagnostics were chosen after
+inspection of the earlier scores. They remain descriptive.
+
+| Day | V27 or earlier pair control | V31 pair AUC | Net additional correct decisions |
+| --- | ---: | ---: | ---: |
+| 12, model fitting | 0.766263 | 0.777873 | 378 |
+| 13, model fitting | 0.826548 | 0.833680 | 226 |
+| 14 | 0.816529 | 0.825548 | 190 |
+| 15, dev | 0.763888 | 0.774073 | 205 |
+
+For V31 the dev normal interval by pair over all two-item impressions
+was [−0.000593, +0.020964]. The cluster bootstrap interval for the same
+change was [+0.004024, +0.037081]. The eligible-only normal interval
+by pair was [+0.038461, +0.099819] on 2,965 rows. Excluding the largest
+pair retained 203 of 205 net correct decisions. Dropping any one
+pair kept the AUC difference positive on each of the four days.
+
+V31 changed 501 dev rankings. Its full dev ranking file scored
+0.807909 AUC, 0.460229 MRR, 0.511438 nDCG@5 and 0.561438 nDCG@10.
+On the public hidden-test inputs, 26,414 of 172,717 pair impressions
+were eligible. The rules agreed on 24,498 and reversed 3,915 rankings.
+Appending the hidden inputs preserved all earlier decisions. No official
+score is available from these local checks.
+
+```bash
+set -e
+mkdir -p outputs/rerank/{v29,v30,v31}
+python scripts/pair_review_v29.py
+python scripts/route_v29.py
+python scripts/robust_pairs_v29.py
+python scripts/learn_pairs_v30.py
+python scripts/consensus_v31.py
+python scripts/replay_v31.py
+python -m unittest discover -s tests -p 'test_*v[23]*.py'
+python scripts/export_v31.py
+python scripts/audit_pairs_v31.py
+```
+
+The independent archive comparison found exactly 3,915 pair reversals
+and 2,366,812 unchanged impressions. The largest earlier display count
+among the reversed pairs was 49. Every ID and rank permutation matched
+the expected input format. The local file is `output/v31/prediction.zip`
+with SHA-256 `e57b022479c42220222b43848a25efd7382c58aec4c608a865e9ce57d656a25b`.
+The command `python scripts/compare_release_v31.py` reproduces the
+full-dev comparison with V26 (+0.000800 AUC) and with V9 using identical
+history updates (+0.002587). No file was uploaded.
+
+### V32 diagnostic for lists of three to ten articles
+
+`python scripts/exact_slate_v32.py` groups identical unordered candidate
+sets, treating timestamp ties as simultaneous. The public hidden data
+contain 442,806 lists of this size, including 294,238 with at least ten
+strictly earlier observations of the same set. The command
+`python scripts/audience_v32.py` compares affinity estimates from earlier
+readers against the V27 short-list scores, which V31 leaves intact.
+At weight 0.1, a mixture of centered MiniLM, BGE and subcategory affinity
+gained 0.000139 AUC on day 14 and 0.000127 on the dev short-list subset.
+The dev interval clustered by candidate set was [−0.000036, +0.000291].
+This preliminary result does not change the V31 release.
+
+### V33 delayed and second returns
+
+On training days 12–14, with at least 40% overlap among the other
+articles on each return, 17.1% of articles missing on both later pages
+had been clicked on the first page. The rate was 4.3% when a missing
+article reappeared on the second return. This retrospective comparison
+motivated two features. One observes a first return after 90 minutes
+and within six hours. The other observes a second return within six
+hours when the first return occurred within 90 minutes.
+
+The three day-12 estimators (seeds 3301, 7369, 9241) saw 3,330,323
+candidate occurrences. At query time the article aggregates exclude
+the current reader and every return completed at or after the query.
+The rankers fit day 13 before 16:00. None of 24 corrections passed the
+cross-period checks. For lists longer than 40, the joint neural correction
+at weight 0.20 increased AUC by 0.000142 on day 14 and 0.000087 on dev.
+The dev evening change was -0.000109, or -0.000212 with the original
+histories. V33 was excluded from the release.
+
+From the existing V31 environment and caches, use fresh experiment
+directories. The commands below share the same environment as V33.
+
+```bash
+export IP2_STORAGE="${IP2_STORAGE:-$PWD/storage}"
+export PYTHONPATH="$IP2_STORAGE/v6_deps:$PWD"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=12
+mkdir -p outputs/rerank/v33 "$IP2_STORAGE/cache_v33"
+python scripts/trace_v33.py
+python scripts/returns_v33.py
+python scripts/posterior_v33.py
+python scripts/aggregate_v33.py 13 14 15
+python scripts/rank_v33.py
+python scripts/length_v33.py
+```
+
+### V34 conditional retention and article score correction
+
+An exploratory training-only diagnostic estimates the residual article
+bias using clicks on earlier pages. On day 14 a correction from previous
+15-minute buckets improved AUC by 0.021044 on 134,908 majority-new lists
+longer than 40. This diagnostic uses true click counts and earlier click
+labels. It only writes aggregate statistics. The ranking pipeline has
+no dependency on those outputs. The diagnostic is optional.
+
+The released estimator fits the probability that an article is still
+present on the next page, separately for clicked and skipped articles.
+Three networks (seeds 3401, 5711, 2879) trained on 3,248,941 candidate
+occurrences from days 9–11. The input removes the target article from
+the overlap, destination width and weighted availability counts. On day
+12 the observed retention rates for clicked and skipped items were 20.37%
+and 41.51%. The corresponding estimates were 23.44% and 42.81%.
+
+Each return within 90 minutes supplies a log likelihood ratio for the
+earlier page. Before and after applying that ratio, a shared intercept
+matches the expected number of clicks estimated by V6. The difference
+between those two probability vectors feeds a per-article aggregate
+with a three-hour exponential decay. Only completed, same-day returns by
+other readers with strictly earlier timestamps enter the aggregate.
+The source ranking uses an earlier temporal proxy on days 13–14 and the
+frozen V31 scores on dev and the hidden week. All inference uses unlabeled
+exposure data. It requires chronological access to the impression stream.
+
+The pairwise calibration uses 356,529 training lists and 15,022,777
+candidate occurrences from day 13 before 16:00. Five of 24 variants
+passed the checks. The selected adjustment is 0.45 times the first
+linear component. Lists of one or two articles keep V31 scores exactly.
+The selection grid compares against V27, whose longer-list scores equal
+V31. The replay and raw-label evaluation below use V31 for all lengths.
+
+| Evaluation | AUC | MRR | nDCG@5 | nDCG@10 |
+| --- | ---: | ---: | ---: | ---: |
+| V31 full dev | 0.807909 | 0.460229 | 0.511438 | 0.561438 |
+| V34 full dev | 0.808220 | 0.461009 | 0.512355 | 0.562189 |
+
+The paired dev AUC increase was 0.000311. Its descriptive 95% interval
+was [0.000232, 0.000390] by reader and [0.000179, 0.000443] by half-hour.
+The day-14 majority-new long-list gain was 0.000384. These periods are
+reused for model selection. The later official result is recorded below.
+
+```bash
+mkdir -p outputs/rerank/v34 "$IP2_STORAGE/cache_v34"
+python scripts/headroom_v34.py  # optional training-label diagnostic
+python scripts/retention_v34.py
+python scripts/aggregate_v34.py 13 14 15
+python scripts/rank_v34.py
+python -m unittest discover -s tests -p 'test_*v3[34].py'
+python scripts/aggregate_v34.py 16 17 18 19 20 21 22
+python scripts/replay_v34.py
+python scripts/export_v34.py
+python scripts/audit_v34.py
+```
+
+The release in `output/v34/prediction.zip` has SHA-256
+`944299f4b7ac0e82d3c6bbc436f4680544decf064d8dd50151278b4d541b4b8a`.
+The archive audit verified the original order and rank permutations on
+2,370,727 impressions and 93,115,001 candidates. Relative to V31, 1,712,152
+rows changed order and 96,956 changed the top article. All 172,717
+two-item rankings remained identical. Export and verification were local.
+
+### V34 official result and transfer audit
+
+The user reported these official MIND test metrics for V34 on December
+27, 2026. The local archive hash matches the record in
+`output/v34/official_score.json`. The website receipt and uploaded bytes
+were unavailable for independent verification.
+
+| Version | AUC | MRR | nDCG@5 | nDCG@10 |
+| --- | ---: | ---: | ---: | ---: |
+| V9 | 0.7930 | 0.4410 | 0.4849 | 0.5346 |
+| V34 | 0.7943 | 0.4424 | 0.4861 | 0.5357 |
+
+The official AUC increased by 0.0013 over V9 and V12. Another 0.0057 is
+needed to reach 0.8000. With the same refreshed histories, the measured
+V34 gain over V9 on full dev was 0.002898. On the day-14 temporal proxy,
+weighting majority-new lists longer than two by test list length, public
+history length and time of day gave a gain of 0.003497. That comparison
+uses an earlier backbone and covers 2,171,753 of 2,172,737 target
+impressions. Both comparisons overestimated the eventual official gain.
+The contribution of each component remains unknown. Recompute these
+comparisons with `python scripts/official_v34.py`.

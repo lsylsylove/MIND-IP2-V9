@@ -59,7 +59,11 @@ def features(split,rows,until,basis):
     assert all(a.flags.c_contiguous for a in args) and [a.dtype.str for a in args]==['<i8','<i4','<i4','<i8','<i4','<f4','<i4','<f4','<f4']
     with tempfile.TemporaryDirectory() as td:
         so=Path(td)/'feedback.so'
-        subprocess.run(['g++','-O3','-fopenmp','-ffast-math','-march=native','-shared','-fPIC','src/past_clicks.cpp','-o',str(so)],check=True)
+        # Keep fast math local to this object. Linking with it enables
+        # flush-to-zero in the Python process when the shared library loads.
+        obj = str(so) + '.o'
+        subprocess.run(['g++','-O3','-fopenmp','-ffast-math','-march=native','-c','-fPIC','src/past_clicks.cpp','-o',obj],check=True)
+        subprocess.run(['g++','-shared','-fopenmp',obj,'-o',str(so)],check=True)
         fn=ctypes.CDLL(str(so)).past_clicks
         fn.restype=None
         fn.argtypes=[ctypes.c_int]+[ctypes.c_void_p]*len(args)
